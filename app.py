@@ -1,13 +1,23 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import os
 from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from auth import SessionUser, authenticate, create_club_and_admin, log_audit
+from auth import (
+    SessionUser,
+    authenticate,
+    create_club,
+    create_club_and_admin,
+    create_club_user,
+    list_club_users,
+    list_clubs,
+    log_audit,
+    renew_club_license,
+)
 from db import fetch_history, get_conn, init_db, save_assessment, upsert_athlete
 from engine import AssessmentInput, build_prescription, load_benchmarks
 from exporter import build_report_pdf
@@ -112,6 +122,7 @@ def _require_user() -> SessionUser:
 
 
 user = _require_user()
+is_admin = user.role == "ADMIN"
 can_write = user.role in ("ADMIN", "COACH")
 current_athletes = _count_club_athletes(user.club_code)
 
@@ -134,9 +145,13 @@ with st.sidebar:
 
 _render_brand_header(f"Baremos activos: {BENCH_VERSION} | Club: {user.club_code}")
 
-tab_eval, tab_hist, tab_export = st.tabs(
-    ["Nueva evaluación", "Historial y re-test", "Ficha PDF / JSON"]
-)
+tab_labels = ["Nueva evaluación", "Historial y re-test", "Ficha PDF / JSON"]
+if is_admin:
+    tab_labels.append("Administración B2B")
+
+tabs = st.tabs(tab_labels)
+tab_eval, tab_hist, tab_export = tabs[0], tabs[1], tabs[2]
+tab_admin = tabs[3] if is_admin else None
 
 with tab_eval:
     if not can_write:
@@ -271,3 +286,120 @@ with tab_export:
             file_name=f"{last_rx['prescription_id']}.json",
             mime="application/json",
         )
+
+if tab_admin is not None:
+    with tab_admin:
+        st.subheader("Gestión de licencias, clubes y usuarios")
+
+        clubs = list_clubs()
+        club_codes = [str(c["club_code"]) for c in clubs]
+
+        col_create_club, col_renew_club = st.columns(2)
+
+        with col_create_club:
+            st.markdown("#### 1. Crear nuevo club")
+            with st.form("create_club_form"):
+                new_code = st.text_input("Código club (ej. ACAD_YARACUY)")
+                new_name = st.text_input("Nombre comercial del club")
+                new_plan = st.selectbox("Plan", ["PILOT", "B2B_BASE", "B2B_PRO", "B2B_ENTERPRISE"])
+                new_max = st.number_input("Cupo máximo de atletas", min_value=5, max_value=2000, value=40, step=5)
+                new_until = st.date_input("Vigente hasta", value=date(2027, 12, 31))
+                create_club_btn = st.form_submit_button("Crear club")
+
+            if create_club_btn:
+                if not new_code.strip() or not new_name.strip():
+                    st.error("Indica código y nombre del club.")
+                else:
+                    try:
+                        create_club(
+                            club_code=new_code,
+                            name=new_name,
+                            plan_tier=new_plan,
+                            max_athletes=int(new_max),
+                            active_until=new_until.isoformat(),
+                        )
+                        log_audit(user.email, user.club_code, "CREATE_CLUB", new_code.strip().upper())
+                        st.success(f"Club {new_code.strip().upper()} creado.")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"No se pudo crear el club: {exc}")
+
+        with col_renew_club:
+            st.markdown("#### 2. Renovar vigencia / cupo de club")
+            if not club_codes:
+                st.info("Aún no hay clubes registrados.")
+            else:
+                selected_club = st.selectbox("Seleccionar club", club_codes, key="renew_club_select")
+                current_row = next(c for c in clubs if c["club_code"] == selected_club)
+                try:
+                    default_date = date.fromisoformat(str(current_row["active_until"])[:10])
+                except Exception:
+                    default_date = date(2027, 12, 31)
+
+                with st.form("renew_club_form"):
+                    renew_until = st.date_input("Nueva fecha active_until", value=default_date)
+                    renew_max = st.number_input(
+                        "Cupo atletas",
+                        min_value=1,
+                        max_value=5000,
+                        value=int(current_row["max_athletes"]),
+                        step=5,
+                    )
+                    renew_active = st.checkbox("Licencia activa", value=bool(current_row["is_active"]))
+                    renew_btn = st.form_submit_button("Guardar renovación")
+
+                if renew_btn:
+                    renew_club_license(
+                        club_code=selected_club,
+                        active_until=renew_until.isoformat(),
+                        max_athletes=int(renew_max),
+                        is_active=renew_active,
+                    )
+                    log_audit(
+                        user.email,
+                        user.club_code,
+                        "RENEW_LICENSE",
+                        f"{selected_club}:{renew_until.isoformat()}",
+                    )
+                    st.success(f"Licencia de {selected_club} actualizada hasta {renew_until.isoformat()}.")
+                    st.rerun()
+
+        st.divider()
+        st.markdown("#### 3. Crear usuario COACH o VIEWER")
+        if not club_codes:
+            st.info("Crea primero un club para asignar usuarios.")
+        else:
+            with st.form("create_user_form"):
+                u_col1, u_col2, u_col3, u_col4 = st.columns(4)
+                u_email = u_col1.text_input("Correo usuario")
+                u_pass = u_col2.text_input("Contraseña inicial", type="password")
+                u_role = u_col3.selectbox("Rol", ["COACH", "VIEWER"])
+                u_club = u_col4.selectbox("Club asignado", club_codes, key="user_club_select")
+                create_user_btn = st.form_submit_button("Crear usuario")
+
+            if create_user_btn:
+                if not u_email.strip() or len(u_pass) < 8:
+                    st.error("Indica un correo válido y contraseña de al menos 8 caracteres.")
+                else:
+                    try:
+                        create_club_user(
+                            email=u_email,
+                            password=u_pass,
+                            role=u_role,  # type: ignore[arg-type]
+                            club_code=u_club,
+                        )
+                        log_audit(user.email, user.club_code, "CREATE_USER", f"{u_email.strip().lower()}@{u_club}")
+                        st.success(f"Usuario {u_email.strip().lower()} ({u_role}) creado en {u_club}.")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"No se pudo crear el usuario: {exc}")
+
+        st.divider()
+        st.markdown("#### Clubes registrados")
+        if clubs:
+            st.dataframe(pd.DataFrame(clubs), use_container_width=True)
+
+        st.markdown("#### Usuarios registrados")
+        users_rows = list_club_users()
+        if users_rows:
+            st.dataframe(pd.DataFrame(users_rows), use_container_width=True)
