@@ -265,12 +265,52 @@ with tab_hist:
         st.info("No hay evaluaciones registradas para este atleta en tu club.")
 
 with tab_export:
-    last_rx = st.session_state.get("last_rx")
-    if not last_rx:
-        st.info("Calcula una evaluación en la primera pestaña para exportar PDF o JSON.")
+    st.subheader("Exportar fichas guardadas")
+
+    with get_conn() as conn:
+        club_athletes = conn.execute(
+            "SELECT athlete_id, name FROM athletes WHERE club_code = ? ORDER BY athlete_id ASC",
+            (user.club_code,),
+        ).fetchall()
+
+    if not club_athletes:
+        st.info("Aún no hay atletas con evaluaciones guardadas en tu club.")
     else:
-        name, club = st.session_state.get("last_athlete", ("Atleta", user.club_code))
-        pdf_bytes = build_report_pdf(name, club, last_rx)
+        athlete_map = {f"{r['athlete_id']} — {r['name']}": (r["athlete_id"], r["name"]) for r in club_athletes}
+        selected_label = st.selectbox("Seleccionar atleta", list(athlete_map.keys()), key="exp_ath")
+        sel_id, sel_name = athlete_map[selected_label]
+
+        hist_rows = fetch_history(sel_id, user.club_code)
+        if not hist_rows:
+            st.info("Este atleta aún no tiene evaluaciones registradas.")
+        else:
+            eval_options = {
+                f"{r['recorded_at'][:16]} | {r['phenotype']} | Readiness {r['readiness_score']}": r
+                for r in reversed(hist_rows)
+            }
+            selected_eval_label = st.selectbox(
+                "Seleccionar evaluación", list(eval_options.keys()), key="exp_eval"
+            )
+            chosen_row = eval_options[selected_eval_label]
+            chosen_rx = json.loads(chosen_row["prescription_json"])
+
+            pdf_bytes = build_report_pdf(sel_name, user.club_code, chosen_rx)
+            c_pdf, c_json = st.columns(2)
+            with c_pdf:
+                if st.download_button(
+                    label="Descargar ficha PDF corporativa",
+                    data=pdf_bytes,
+                    file_name=f"{chosen_rx['prescription_id']}.pdf",
+                    mime="application/pdf",
+                ):
+                    log_audit(user.email, user.club_code, "EXPORT_PDF", chosen_rx["prescription_id"])
+            with c_json:
+                st.download_button(
+                    label="Descargar prescripción JSON",
+                    data=json.dumps(chosen_rx, indent=2, ensure_ascii=False),
+                    file_name=f"{chosen_rx['prescription_id']}.json",
+                    mime="application/json",
+                )
 
         if st.download_button(
             label="Descargar ficha PDF corporativa",
