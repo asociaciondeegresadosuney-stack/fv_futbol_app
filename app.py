@@ -1,30 +1,43 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import os
 from pathlib import Path
+import pandas as pd
+import streamlit as st
+
+from auth import SessionUser, authenticate, create_club_and_admin, log_audit
+from db import fetch_history, get_conn, init_db, save_assessment, upsert_athlete
+from engine import AssessmentInput, build_prescription, load_benchmarks
+from exporter import build_report_pdf
 
 LOGO_PATH = Path("assets/logo.png")
+
 st.set_page_config(
     page_title="FV Fútbol Base | Lcdo. Carlos Pacheco",
     page_icon=str(LOGO_PATH) if LOGO_PATH.exists() else "⚽",
     layout="wide",
 )
 
-from datetime import datetime, timezone
-import json
-import pandas as pd
-import streamlit as st
-
-from auth import SessionUser, authenticate, log_audit
-from db import fetch_history, get_conn, init_db, save_assessment, upsert_athlete
-from engine import AssessmentInput, build_prescription, load_benchmarks
-from exporter import build_report_pdf
-
-st.set_page_config(page_title="FV Fútbol Base", layout="wide")
 init_db()
-import os
-from auth import create_club_and_admin
+
+
+def _get_secret_or_env(key: str) -> str | None:
+    try:
+        if key in st.secrets:
+            val = str(st.secrets[key]).strip()
+            if val:
+                return val
+    except Exception:
+        pass
+    env_val = os.getenv(key)
+    return env_val.strip() if env_val else None
+
 
 def bootstrap_admin() -> None:
-    admin_email = st.secrets.get("BOOTSTRAP_ADMIN_EMAIL") or os.getenv("BOOTSTRAP_ADMIN_EMAIL")
-    admin_pass = st.secrets.get("BOOTSTRAP_ADMIN_PASSWORD") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD")
+    admin_email = _get_secret_or_env("BOOTSTRAP_ADMIN_EMAIL")
+    admin_pass = _get_secret_or_env("BOOTSTRAP_ADMIN_PASSWORD")
     if admin_email and admin_pass:
         create_club_and_admin(
             club_code="PLATFORM",
@@ -34,8 +47,22 @@ def bootstrap_admin() -> None:
             max_athletes=500,
             active_until="2030-12-31",
         )
+
+
 bootstrap_admin()
+
 BENCH_VERSION, BENCHMARKS = load_benchmarks("benchmarks.json")
+
+
+def _render_brand_header(subtitle: str) -> None:
+    col_logo, col_title = st.columns([1, 6], vertical_alignment="center")
+    with col_logo:
+        if LOGO_PATH.exists():
+            st.image(str(LOGO_PATH), width=92)
+    with col_title:
+        st.markdown("## FV Fútbol Base — Lcdo. Carlos Pacheco")
+        st.caption(subtitle)
+    st.divider()
 
 
 def _count_club_athletes(club_code: str) -> int:
@@ -57,13 +84,13 @@ def _athlete_exists_in_club(athlete_id: str, club_code: str) -> bool:
 
 
 def _render_login() -> SessionUser:
-    st.title("FV Fútbol Base — Acceso B2B")
-    st.caption("Ingresa con las credenciales asignadas a tu club o academia.")
+    _render_brand_header("Acceso B2B | Evaluación y Prescripción Fuerza-Velocidad")
+    st.subheader("Iniciar sesión")
 
     with st.form("login_form"):
         email = st.text_input("Correo electrónico")
         password = st.text_input("Contraseña", type="password")
-        submitted = st.form_submit_button("Iniciar sesión")
+        submitted = st.form_submit_button("Ingresar")
 
     if submitted:
         user = authenticate(email, password)
@@ -89,6 +116,10 @@ can_write = user.role in ("ADMIN", "COACH")
 current_athletes = _count_club_athletes(user.club_code)
 
 with st.sidebar:
+    if LOGO_PATH.exists():
+        st.image(str(LOGO_PATH), width=150)
+    st.markdown("### Lcdo. Carlos Pacheco")
+    st.divider()
     st.markdown(f"**Club:** {user.club_name} (`{user.club_code}`)")
     st.markdown(f"**Usuario:** {user.email}")
     st.markdown(f"**Rol:** `{user.role}`")
@@ -101,8 +132,7 @@ with st.sidebar:
         st.session_state.pop("last_athlete", None)
         st.rerun()
 
-st.title("FV Fútbol Base — Evaluador y Prescriptor")
-st.caption(f"Baremos activos: {BENCH_VERSION}")
+_render_brand_header(f"Baremos activos: {BENCH_VERSION} | Club: {user.club_code}")
 
 tab_eval, tab_hist, tab_export = st.tabs(
     ["Nueva evaluación", "Historial y re-test", "Ficha PDF / JSON"]
@@ -228,7 +258,7 @@ with tab_export:
         pdf_bytes = build_report_pdf(name, club, last_rx)
 
         if st.download_button(
-            label="Descargar ficha PDF",
+            label="Descargar ficha PDF corporativa",
             data=pdf_bytes,
             file_name=f"{last_rx['prescription_id']}.pdf",
             mime="application/pdf",
