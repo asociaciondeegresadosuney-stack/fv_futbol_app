@@ -12,7 +12,22 @@ from exporter import build_report_pdf
 
 st.set_page_config(page_title="FV Fútbol Base", layout="wide")
 init_db()
+import os
+from auth import create_club_and_admin
 
+def bootstrap_admin() -> None:
+    admin_email = st.secrets.get("BOOTSTRAP_ADMIN_EMAIL") or os.getenv("BOOTSTRAP_ADMIN_EMAIL")
+    admin_pass = st.secrets.get("BOOTSTRAP_ADMIN_PASSWORD") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD")
+    if admin_email and admin_pass:
+        create_club_and_admin(
+            club_code="PLATFORM",
+            club_name="Lcdo. Carlos Pacheco — Administración",
+            admin_email=admin_email,
+            admin_password=admin_pass,
+            max_athletes=500,
+            active_until="2030-12-31",
+        )
+bootstrap_admin()
 BENCH_VERSION, BENCHMARKS = load_benchmarks("benchmarks.json")
 
 
