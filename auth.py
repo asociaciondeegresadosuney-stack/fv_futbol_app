@@ -108,3 +108,82 @@ def log_audit(actor_email: str, club_code: str, action: str, target_id: str | No
             "INSERT INTO audit_log (actor_email, club_code, action, target_id) VALUES (?, ?, ?, ?)",
             (actor_email, club_code, action, target_id),
         )
+def create_club(
+    club_code: str,
+    name: str,
+    plan_tier: str = "B2B_BASE",
+    max_athletes: int = 40,
+    active_until: str = "2027-12-31",
+) -> None:
+    code = club_code.strip().upper()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO clubs (club_code, name, plan_tier, max_athletes, active_until, is_active)
+            VALUES (?, ?, ?, ?, ?, 1)
+            """,
+            (code, name.strip(), plan_tier.strip(), int(max_athletes), active_until.strip()),
+        )
+
+
+def renew_club_license(
+    club_code: str,
+    active_until: str,
+    max_athletes: int,
+    is_active: bool = True,
+) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE clubs
+            SET active_until = ?, max_athletes = ?, is_active = ?
+            WHERE club_code = ?
+            """,
+            (active_until.strip(), int(max_athletes), 1 if is_active else 0, club_code.strip().upper()),
+        )
+
+
+def create_club_user(
+    email: str,
+    password: str,
+    role: Literal["ADMIN", "COACH", "VIEWER"],
+    club_code: str,
+) -> None:
+    clean_email = email.strip().lower()
+    pw_hash = hash_password(password)
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO users (email, password_hash, role, club_code, is_active)
+            VALUES (?, ?, ?, ?, 1)
+            """,
+            (clean_email, pw_hash, role, club_code.strip().upper()),
+        )
+
+
+def list_clubs() -> list[dict[str, object]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT club_code, name, plan_tier, max_athletes, active_until, is_active
+            FROM clubs
+            ORDER BY club_code ASC
+            """
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def list_club_users(club_code: str | None = None) -> list[dict[str, object]]:
+    query = """
+        SELECT email, role, club_code, is_active, created_at
+        FROM users
+    """
+    params: list[object] = []
+    if club_code:
+        query += " WHERE club_code = ?"
+        params.append(club_code.strip().upper())
+    query += " ORDER BY club_code ASC, email ASC"
+
+    with get_conn() as conn:
+        rows = conn.execute(query, params).fetchall()
+    return [dict(r) for r in rows]
