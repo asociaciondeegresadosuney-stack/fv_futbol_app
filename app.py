@@ -1,4 +1,11 @@
-from __future__ import annotations
+from pathlib import Path
+
+LOGO_PATH = Path("assets/logo.png")
+st.set_page_config(
+    page_title="FV Fútbol Base | Lcdo. Carlos Pacheco",
+    page_icon=str(LOGO_PATH) if LOGO_PATH.exists() else "⚽",
+    layout="wide",
+)
 
 from datetime import datetime, timezone
 import json
