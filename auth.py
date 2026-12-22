@@ -8,8 +8,11 @@ import os
 import sqlite3
 from typing import Literal
 
-from db import get_conn
+from db import get_conn, is_postgres
 
+
+def _sql(query: str) -> str:
+    return query.replace("?", "%s") if is_postgres() else query
 Role = Literal["ADMIN", "COACH", "VIEWER"]
 
 
