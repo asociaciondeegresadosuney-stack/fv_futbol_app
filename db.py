@@ -69,7 +69,6 @@ def init_db() -> None:
                 r["version"]
                 for r in conn.execute("SELECT version FROM schema_migrations").fetchall()
             }
-
             if 1 not in applied:
                 conn.execute(
                     """
@@ -81,7 +80,6 @@ def init_db() -> None:
                         club_code TEXT NOT NULL DEFAULT 'DEFAULT',
                         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
                     );
-
                     CREATE TABLE IF NOT EXISTS assessments (
                         id SERIAL PRIMARY KEY,
                         athlete_id TEXT NOT NULL REFERENCES athletes(athlete_id),
@@ -93,13 +91,11 @@ def init_db() -> None:
                         asymmetry_pct DOUBLE PRECISION,
                         prescription_json TEXT NOT NULL
                     );
-
                     CREATE INDEX IF NOT EXISTS idx_assessments_athlete_date
                         ON assessments (athlete_id, recorded_at);
                     """
                 )
                 conn.execute("INSERT INTO schema_migrations (version) VALUES (1);")
-
             if 2 not in applied:
                 conn.execute(
                     """
@@ -111,7 +107,6 @@ def init_db() -> None:
                         active_until TEXT NOT NULL,
                         is_active INTEGER NOT NULL DEFAULT 1
                     );
-
                     CREATE TABLE IF NOT EXISTS users (
                         id SERIAL PRIMARY KEY,
                         email TEXT NOT NULL UNIQUE,
@@ -121,7 +116,6 @@ def init_db() -> None:
                         is_active INTEGER NOT NULL DEFAULT 1,
                         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
                     );
-
                     CREATE TABLE IF NOT EXISTS audit_log (
                         id SERIAL PRIMARY KEY,
                         actor_email TEXT NOT NULL,
@@ -146,7 +140,6 @@ def init_db() -> None:
                 r["version"]
                 for r in conn.execute("SELECT version FROM schema_migrations").fetchall()
             }
-
             if 1 not in applied:
                 conn.executescript(
                     """
@@ -158,7 +151,6 @@ def init_db() -> None:
                         club_code TEXT NOT NULL DEFAULT 'DEFAULT',
                         created_at TEXT DEFAULT CURRENT_TIMESTAMP
                     );
-
                     CREATE TABLE IF NOT EXISTS assessments (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         athlete_id TEXT NOT NULL,
@@ -171,13 +163,11 @@ def init_db() -> None:
                         prescription_json TEXT NOT NULL,
                         FOREIGN KEY (athlete_id) REFERENCES athletes(athlete_id)
                     );
-
                     CREATE INDEX IF NOT EXISTS idx_assessments_athlete_date
                         ON assessments (athlete_id, recorded_at);
                     """
                 )
                 conn.execute("INSERT INTO schema_migrations (version) VALUES (1);")
-
             if 2 not in applied:
                 conn.executescript(
                     """
@@ -189,7 +179,6 @@ def init_db() -> None:
                         active_until TEXT NOT NULL,
                         is_active INTEGER NOT NULL DEFAULT 1
                     );
-
                     CREATE TABLE IF NOT EXISTS users (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         email TEXT NOT NULL UNIQUE,
@@ -200,7 +189,6 @@ def init_db() -> None:
                         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                         FOREIGN KEY (club_code) REFERENCES clubs(club_code)
                     );
-
                     CREATE TABLE IF NOT EXISTS audit_log (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         actor_email TEXT NOT NULL,
