@@ -276,6 +276,50 @@ with tab_export:
     if not club_athletes:
         st.info("Aún no hay atletas con evaluaciones guardadas en tu club.")
     else:
+        athlete_map = {
+            f"{r['athlete_id']} — {r['name']}": (r["athlete_id"], r["name"])
+            for r in club_athletes
+        }
+        selected_label = st.selectbox("Seleccionar atleta", list(athlete_map.keys()), key="exp_ath")
+        sel_id, sel_name = athlete_map[selected_label]
+
+        hist_rows = fetch_history(sel_id, user.club_code)
+        if not hist_rows:
+            st.info("Este atleta aún no tiene evaluaciones registradas.")
+        else:
+            eval_options = {
+                f"{r['recorded_at'][:16]} | {r['phenotype']} | Readiness {r['readiness_score']}": r
+                for r in reversed(hist_rows)
+            }
+            selected_eval_label = st.selectbox(
+                "Seleccionar evaluación", list(eval_options.keys()), key="exp_eval"
+            )
+            chosen_row = eval_options[selected_eval_label]
+            chosen_rx = json.loads(chosen_row["prescription_json"])
+
+            pdf_bytes = build_report_pdf(sel_name, user.club_code, chosen_rx)
+            c_pdf, c_json = st.columns(2)
+            with c_pdf:
+                if st.download_button(
+                    label="Descargar ficha PDF corporativa",
+                    data=pdf_bytes,
+                    file_name=f"{chosen_rx['prescription_id']}.pdf",
+                    mime="application/pdf",
+                    key="dl_pdf_chosen",
+                ):
+                    log_audit(user.email, user.club_code, "EXPORT_PDF", chosen_rx["prescription_id"])
+            with c_json:
+                st.download_button(
+                    label="Descargar prescripción JSON",
+                    data=json.dumps(chosen_rx, indent=2, ensure_ascii=False),
+                    file_name=f"{chosen_rx['prescription_id']}.json",
+                    mime="application/json",
+                    key="dl_json_chosen",
+                )
+
+    if not club_athletes:
+        st.info("Aún no hay atletas con evaluaciones guardadas en tu club.")
+    else:
         athlete_map = {f"{r['athlete_id']} — {r['name']}": (r["athlete_id"], r["name"]) for r in club_athletes}
         selected_label = st.selectbox("Seleccionar atleta", list(athlete_map.keys()), key="exp_ath")
         sel_id, sel_name = athlete_map[selected_label]
