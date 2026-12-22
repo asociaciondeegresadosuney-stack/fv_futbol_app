@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import csv
 from datetime import date, datetime, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -96,6 +98,78 @@ def _athlete_exists_in_club(athlete_id: str, club_code: str) -> bool:
     with get_conn() as conn:
         row = conn.execute(query, (athlete_id, club_code)).fetchone()
     return row is not None
+
+
+def build_club_assessments_csv(club_code: str) -> tuple[bytes, int]:
+    query = _sql(
+        """
+        SELECT
+            a.id AS assessment_id,
+            a.recorded_at,
+            a.athlete_id,
+            at.name AS athlete_name,
+            at.category,
+            at.position,
+            at.club_code,
+            a.benchmark_version,
+            a.status,
+            a.phenotype,
+            a.readiness_score,
+            a.asymmetry_pct,
+            a.prescription_json
+        FROM assessments a
+        JOIN athletes at ON at.athlete_id = a.athlete_id
+        WHERE at.club_code = ?
+        ORDER BY a.recorded_at DESC, a.id DESC
+        """
+    )
+    with get_conn() as conn:
+        rows = conn.execute(query, (club_code,)).fetchall()
+
+    buffer = io.StringIO()
+    fieldnames = [
+        "assessment_id",
+        "recorded_at",
+        "club_code",
+        "athlete_id",
+        "athlete_name",
+        "category",
+        "position",
+        "benchmark_version",
+        "status",
+        "phenotype",
+        "readiness_score",
+        "asymmetry_pct",
+        "risk_traffic_light",
+        "prescription_id",
+    ]
+    writer = csv.DictWriter(buffer, fieldnames=fieldnames)
+    writer.writeheader()
+
+    for r in rows:
+        rx_raw = r["prescription_json"]
+        rx = json.loads(rx_raw) if isinstance(rx_raw, str) else (rx_raw or {})
+        decision = rx.get("decision") or {}
+        writer.writerow(
+            {
+                "assessment_id": r["assessment_id"],
+                "recorded_at": r["recorded_at"],
+                "club_code": r["club_code"],
+                "athlete_id": r["athlete_id"],
+                "athlete_name": r["athlete_name"],
+                "category": r["category"],
+                "position": r["position"],
+                "benchmark_version": r["benchmark_version"],
+                "status": r["status"],
+                "phenotype": r["phenotype"],
+                "readiness_score": r["readiness_score"],
+                "asymmetry_pct": r["asymmetry_pct"],
+                "risk_traffic_light": decision.get("risk_traffic_light", ""),
+                "prescription_id": rx.get("prescription_id", ""),
+            }
+        )
+
+    return buffer.getvalue().encode("utf-8-sig"), len(rows)
 
 
 def _render_login() -> SessionUser:
@@ -247,8 +321,33 @@ with tab_eval:
             st.json(rx)
 
 with tab_hist:
+    export_club_code = user.club_code
+    if is_admin and user.club_code == "PLATFORM":
+        club_codes = [str(c["club_code"]) for c in list_clubs()]
+        if club_codes:
+            export_club_code = st.selectbox(
+                "Club para consulta y exportación CSV",
+                club_codes,
+                index=club_codes.index("PLATFORM") if "PLATFORM" in club_codes else 0,
+                key="hist_club_select",
+            )
+
+    csv_bytes, total_rows = build_club_assessments_csv(export_club_code)
+    if total_rows > 0:
+        if st.download_button(
+            label=f"Descargar todas las evaluaciones ({export_club_code}) en CSV",
+            data=csv_bytes,
+            file_name=f"evaluaciones_{export_club_code}_{date.today().isoformat()}.csv",
+            mime="text/csv",
+            key="dl_club_csv",
+        ):
+            log_audit(user.email, user.club_code, "EXPORT_CLUB_CSV", export_club_code)
+    else:
+        st.caption(f"No hay evaluaciones para exportar en el club {export_club_code}.")
+
+    st.divider()
     lookup_id = st.text_input("ID atleta a consultar", value="ath_101", key="hist_id").strip()
-    rows = fetch_history(lookup_id, user.club_code)
+    rows = fetch_history(lookup_id, export_club_code)
     if rows:
         df = pd.DataFrame(
             [
