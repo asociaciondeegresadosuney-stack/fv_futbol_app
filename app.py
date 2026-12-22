@@ -23,6 +23,7 @@ from engine import AssessmentInput, build_prescription, load_benchmarks
 from exporter import build_report_pdf
 
 LOGO_PATH = Path("assets/logo.png")
+DB_PATH = Path("data/fv_app.db")
 
 st.set_page_config(
     page_title="FV Fútbol Base | Lcdo. Carlos Pacheco",
@@ -136,11 +137,9 @@ with st.sidebar:
     st.markdown(f"**Rol:** `{user.role}`")
     st.markdown(f"**Cupo atletas:** {current_athletes} / {user.max_athletes}")
     st.markdown(f"**Licencia vigente hasta:** {user.active_until}")
-    if st.button("Cerrar sesión"):
+    if st.button("Cerrar sesión", key="logout_btn"):
         log_audit(user.email, user.club_code, "LOGOUT")
         st.session_state.pop("auth_user", None)
-        st.session_state.pop("last_rx", None)
-        st.session_state.pop("last_athlete", None)
         st.rerun()
 
 _render_brand_header(f"Baremos activos: {BENCH_VERSION} | Club: {user.club_code}")
@@ -231,9 +230,6 @@ with tab_eval:
             save_assessment(athlete_id, now_iso, BENCH_VERSION, rx)
             log_audit(user.email, user.club_code, "SAVE_ASSESSMENT", rx_id)
 
-            st.session_state["last_rx"] = rx
-            st.session_state["last_athlete"] = (athlete_name, user.club_code)
-
             st.success(
                 f"Guardado en SQLite ({user.club_code}) — "
                 f"Estado: {rx['decision']['status']} | Fenotipo: {rx['decision']['phenotype']}"
@@ -316,60 +312,6 @@ with tab_export:
                     mime="application/json",
                     key="dl_json_chosen",
                 )
-
-    if not club_athletes:
-        st.info("Aún no hay atletas con evaluaciones guardadas en tu club.")
-    else:
-        athlete_map = {f"{r['athlete_id']} — {r['name']}": (r["athlete_id"], r["name"]) for r in club_athletes}
-        selected_label = st.selectbox("Seleccionar atleta", list(athlete_map.keys()), key="exp_ath")
-        sel_id, sel_name = athlete_map[selected_label]
-
-        hist_rows = fetch_history(sel_id, user.club_code)
-        if not hist_rows:
-            st.info("Este atleta aún no tiene evaluaciones registradas.")
-        else:
-            eval_options = {
-                f"{r['recorded_at'][:16]} | {r['phenotype']} | Readiness {r['readiness_score']}": r
-                for r in reversed(hist_rows)
-            }
-            selected_eval_label = st.selectbox(
-                "Seleccionar evaluación", list(eval_options.keys()), key="exp_eval"
-            )
-            chosen_row = eval_options[selected_eval_label]
-            chosen_rx = json.loads(chosen_row["prescription_json"])
-
-            pdf_bytes = build_report_pdf(sel_name, user.club_code, chosen_rx)
-            c_pdf, c_json = st.columns(2)
-            with c_pdf:
-                if st.download_button(
-                    label="Descargar ficha PDF corporativa",
-                    data=pdf_bytes,
-                    file_name=f"{chosen_rx['prescription_id']}.pdf",
-                    mime="application/pdf",
-                ):
-                    log_audit(user.email, user.club_code, "EXPORT_PDF", chosen_rx["prescription_id"])
-            with c_json:
-                st.download_button(
-                    label="Descargar prescripción JSON",
-                    data=json.dumps(chosen_rx, indent=2, ensure_ascii=False),
-                    file_name=f"{chosen_rx['prescription_id']}.json",
-                    mime="application/json",
-                )
-
-        if st.download_button(
-            label="Descargar ficha PDF corporativa",
-            data=pdf_bytes,
-            file_name=f"{last_rx['prescription_id']}.pdf",
-            mime="application/pdf",
-        ):
-            log_audit(user.email, user.club_code, "EXPORT_PDF", last_rx["prescription_id"])
-
-        st.download_button(
-            label="Descargar prescripción JSON",
-            data=json.dumps(last_rx, indent=2, ensure_ascii=False),
-            file_name=f"{last_rx['prescription_id']}.json",
-            mime="application/json",
-        )
 
 if tab_admin is not None:
     with tab_admin:
@@ -487,3 +429,21 @@ if tab_admin is not None:
         users_rows = list_club_users()
         if users_rows:
             st.dataframe(pd.DataFrame(users_rows), use_container_width=True)
+
+        st.divider()
+        st.markdown("#### Respaldo de base de datos (SQLite)")
+        if DB_PATH.exists():
+            st.download_button(
+                label="Descargar respaldo fv_app.db",
+                data=DB_PATH.read_bytes(),
+                file_name=f"fv_app_backup_{date.today().isoformat()}.db",
+                mime="application/octet-stream",
+                key="dl_db_backup",
+            )
+
+        uploaded_db = st.file_uploader("Restaurar respaldo (.db)", type=["db"], key="upload_db_backup")
+        if uploaded_db is not None and st.button("Restaurar base de datos", key="restore_db_btn"):
+            DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+            DB_PATH.write_bytes(uploaded_db.getvalue())
+            st.success("Base de datos restaurada. Recarga la página.")
+            st.rerun()
