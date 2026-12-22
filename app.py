@@ -18,7 +18,15 @@ from auth import (
     log_audit,
     renew_club_license,
 )
-from db import fetch_history, get_conn, init_db, save_assessment, upsert_athlete
+from db import (
+    _sql,
+    fetch_history,
+    get_conn,
+    init_db,
+    is_postgres,
+    save_assessment,
+    upsert_athlete,
+)
 from engine import AssessmentInput, build_prescription, load_benchmarks
 from exporter import build_report_pdf
 
@@ -77,20 +85,16 @@ def _render_brand_header(subtitle: str) -> None:
 
 
 def _count_club_athletes(club_code: str) -> int:
+    query = _sql("SELECT COUNT(*) AS total FROM athletes WHERE club_code = ?")
     with get_conn() as conn:
-        row = conn.execute(
-            "SELECT COUNT(*) AS total FROM athletes WHERE club_code = ?",
-            (club_code,),
-        ).fetchone()
+        row = conn.execute(query, (club_code,)).fetchone()
     return int(row["total"]) if row else 0
 
 
 def _athlete_exists_in_club(athlete_id: str, club_code: str) -> bool:
+    query = _sql("SELECT 1 FROM athletes WHERE athlete_id = ? AND club_code = ?")
     with get_conn() as conn:
-        row = conn.execute(
-            "SELECT 1 FROM athletes WHERE athlete_id = ? AND club_code = ?",
-            (athlete_id, club_code),
-        ).fetchone()
+        row = conn.execute(query, (athlete_id, club_code)).fetchone()
     return row is not None
 
 
@@ -126,6 +130,7 @@ user = _require_user()
 is_admin = user.role == "ADMIN"
 can_write = user.role in ("ADMIN", "COACH")
 current_athletes = _count_club_athletes(user.club_code)
+storage_label = "Supabase PostgreSQL" if is_postgres() else "SQLite local"
 
 with st.sidebar:
     if LOGO_PATH.exists():
@@ -137,12 +142,15 @@ with st.sidebar:
     st.markdown(f"**Rol:** `{user.role}`")
     st.markdown(f"**Cupo atletas:** {current_athletes} / {user.max_athletes}")
     st.markdown(f"**Licencia vigente hasta:** {user.active_until}")
+    st.caption(f"Almacenamiento: {storage_label}")
     if st.button("Cerrar sesión", key="logout_btn"):
         log_audit(user.email, user.club_code, "LOGOUT")
         st.session_state.pop("auth_user", None)
         st.rerun()
 
-_render_brand_header(f"Baremos activos: {BENCH_VERSION} | Club: {user.club_code}")
+_render_brand_header(
+    f"Baremos activos: {BENCH_VERSION} | Club: {user.club_code} | {storage_label}"
+)
 
 tab_labels = ["Nueva evaluación", "Historial y re-test", "Ficha PDF / JSON"]
 if is_admin:
@@ -231,7 +239,7 @@ with tab_eval:
             log_audit(user.email, user.club_code, "SAVE_ASSESSMENT", rx_id)
 
             st.success(
-                f"Guardado en SQLite ({user.club_code}) — "
+                f"Guardado en {storage_label} ({user.club_code}) — "
                 f"Estado: {rx['decision']['status']} | Fenotipo: {rx['decision']['phenotype']}"
             )
             for note in rx["decision"]["guardrail_notes"]:
@@ -264,10 +272,10 @@ with tab_export:
     st.subheader("Exportar fichas guardadas")
 
     with get_conn() as conn:
-        club_athletes = conn.execute(
-            "SELECT athlete_id, name FROM athletes WHERE club_code = ? ORDER BY athlete_id ASC",
-            (user.club_code,),
-        ).fetchall()
+        query = _sql(
+            "SELECT athlete_id, name FROM athletes WHERE club_code = ? ORDER BY athlete_id ASC"
+        )
+        club_athletes = conn.execute(query, (user.club_code,)).fetchall()
 
     if not club_athletes:
         st.info("Aún no hay atletas con evaluaciones guardadas en tu club.")
@@ -431,19 +439,22 @@ if tab_admin is not None:
             st.dataframe(pd.DataFrame(users_rows), use_container_width=True)
 
         st.divider()
-        st.markdown("#### Respaldo de base de datos (SQLite)")
-        if DB_PATH.exists():
-            st.download_button(
-                label="Descargar respaldo fv_app.db",
-                data=DB_PATH.read_bytes(),
-                file_name=f"fv_app_backup_{date.today().isoformat()}.db",
-                mime="application/octet-stream",
-                key="dl_db_backup",
-            )
+        if is_postgres():
+            st.success("Persistencia activa en Supabase PostgreSQL. No depende del disco local.")
+        else:
+            st.markdown("#### Respaldo de base de datos (SQLite local)")
+            if DB_PATH.exists():
+                st.download_button(
+                    label="Descargar respaldo fv_app.db",
+                    data=DB_PATH.read_bytes(),
+                    file_name=f"fv_app_backup_{date.today().isoformat()}.db",
+                    mime="application/octet-stream",
+                    key="dl_db_backup",
+                )
 
-        uploaded_db = st.file_uploader("Restaurar respaldo (.db)", type=["db"], key="upload_db_backup")
-        if uploaded_db is not None and st.button("Restaurar base de datos", key="restore_db_btn"):
-            DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-            DB_PATH.write_bytes(uploaded_db.getvalue())
-            st.success("Base de datos restaurada. Recarga la página.")
-            st.rerun()
+            uploaded_db = st.file_uploader("Restaurar respaldo (.db)", type=["db"], key="upload_db_backup")
+            if uploaded_db is not None and st.button("Restaurar base de datos", key="restore_db_btn"):
+                DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+                DB_PATH.write_bytes(uploaded_db.getvalue())
+                st.success("Base de datos restaurada. Recarga la página.")
+                st.rerun()
