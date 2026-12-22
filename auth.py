@@ -7,7 +7,7 @@ import hmac
 import os
 from typing import Any, Literal
 
-from db import get_conn, is_postgres
+from db import _sql, get_conn, is_postgres
 
 Role = Literal["ADMIN", "COACH", "VIEWER"]
 
@@ -20,10 +20,6 @@ class SessionUser:
     club_name: str
     max_athletes: int
     active_until: str
-
-
-def _sql(query: str) -> str:
-    return query.replace("?", "%s") if is_postgres() else query
 
 
 def hash_password(password: str, iterations: int = 200_000) -> str:
@@ -120,9 +116,7 @@ def authenticate(email: str, password: str) -> SessionUser | None:
     with get_conn() as conn:
         row = conn.execute(query, (clean_email,)).fetchone()
 
-    if row is None:
-        return None
-    if not row["user_active"] or not row["club_active"]:
+    if row is None or not row["user_active"] or not row["club_active"]:
         return None
     if not verify_password(password, row["password_hash"]):
         return None
